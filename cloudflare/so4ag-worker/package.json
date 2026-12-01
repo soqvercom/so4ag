@@ -1,6 +1,6 @@
 {
   "name": "so4ag-worker",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Cloudflare Worker that serves a SO4AG source as /so4ag.json on your own domain, in front of any website.",
@@ -16,6 +16,8 @@
   "cloudflare": {
     "label": "SO4AG Worker",
     "bindings": {
+      "ANSWERS_URL": { "description": "Optional. The https address of your approved answers at SOQVER, for example https://soqver.com/s/YOUR-SOURCE/own/odpovedi. They are then served on your domain under /odpovedi/." },
+      "ANSWERS_PATH": { "description": "Optional. The path of the answers on your domain, without slashes. Default: odpovedi." },
       "SOURCE_URL": { "description": "Leave empty to serve so4ag.json from the repository. Or the https address of your source, for example https://soqver.com/s/YOUR-SOURCE/own/so4ag.json" },
       "DOMAIN": { "description": "The domain the source belongs to, without https://. Leave empty to use the domain the Worker runs on." },
       "REFRESH_SECONDS": { "description": "How long one copy of a remote source is served before it is read again. At least 60." },

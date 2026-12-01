@@ -14,6 +14,14 @@ conformance case as in 0.1.4. Update when you want shorter validation errors.
   20,000 mutated documents.
 - The idea comes from an answer in the JSON Schema community discussions (json-schema-org/community#1051).
 
+## Cloudflare Worker 0.3.0 (2026-12-01)
+
+No change of the format, the readers or the conformance suite.
+
+- The Worker can serve the answers a business approved at SOQVER as pages of its own domain (`ANSWERS_URL`,
+  `ANSWERS_PATH`): the list at `/odpovedi/`, one answer at `/odpovedi/<answer>`, Markdown with `.md`. A withdrawn answer
+  goes back to the website; every other address stays untouched. Off unless `ANSWERS_URL` is set.
+
 ## Cloudflare Worker (2026-11-25)
 
 No change of the format, the readers or the conformance suite.

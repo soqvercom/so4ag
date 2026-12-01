@@ -18,7 +18,11 @@
     // Optional counting of AI crawlers and of visits from AI assistants (both from the page Measurement connections
     // in the SOQVER administration). Needs the route domain/* so the Worker sees every request; empty turns it off.
     "COUNT_URL": "",
-    "COUNT_KEY": ""
+    "COUNT_KEY": "",
+    // Optional: the answers you approved at SOQVER, served as pages of your own domain (https://<domain>/odpovedi/<answer>).
+    // The address is on the page Answers of the SOQVER administration; needs the route domain/odpovedi* (or domain/*).
+    "ANSWERS_URL": "",
+    "ANSWERS_PATH": "odpovedi"
   }
   // After the preview works, put the Worker on your domain. One route per address; www needs its own line.
   // The DNS record of the domain must be proxied by Cloudflare (orange cloud).

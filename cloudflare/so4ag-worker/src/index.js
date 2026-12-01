@@ -11,9 +11,12 @@
 // Counting (optional, COUNT_URL and COUNT_KEY set, route domain/*): for a request of a known AI crawler or a visit that
 // came from the link of an AI assistant, the Worker sends one small event to the counter after the website answered.
 // It sends only the crawler name or the assistant host: never an address, a cookie, a path or anything about the visitor.
+//
+// Answers (optional, ANSWERS_URL set, route domain/<ANSWERS_PATH>*): the answers the business approved at SOQVER are served
+// as pages of its own domain, https://<domain>/odpovedi/<answer>. An address SOQVER does not know stays with the website.
 import embeddedSource from '../so4ag.json' with { type: 'json' };
 
-const VERSION = '0.2.0';
+const VERSION = '0.3.0';
 const SOURCE_FILE = 'so4ag.json';
 // Address on the company domain -> file name next to the source.
 const PATHS = { '/so4ag.json': SOURCE_FILE, '/so4ag.sig.json': 'so4ag.sig.json', '/.well-known/so4ag-keys.json': 'so4ag-keys.json' };
@@ -38,6 +41,8 @@ function settings(env = {}) {
     domain: bare(String(env.DOMAIN || '').trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '')),
     refresh: num(env.REFRESH_SECONDS, 300, 60),
     maxStale: num(env.MAX_STALE_SECONDS, 7 * 86400, 0),
+    answersUrl: String(env.ANSWERS_URL || '').trim(),
+    answersPath: (() => { const a = '/' + String(env.ANSWERS_PATH || 'odpovedi').trim().replace(/^\/+|\/+$/g, '').toLowerCase(); return /^\/[a-z0-9][a-z0-9-]{0,39}$/.test(a) ? a : '/odpovedi'; })(),
   };
 }
 
@@ -146,6 +151,53 @@ async function remote(file, cfg, expected, request, ctx, deps) {
   return problem(503, 'source_unreachable', `The Worker could not read ${file} from its source: ${why}.`, { 'retry-after': '60' });
 }
 
+// ---------- answers of the business on its own domain (optional, ANSWERS_URL set) ----------
+// https://<domain>/<ANSWERS_PATH>/ and /<ANSWERS_PATH>/<answer> are read from the source kept at SOQVER
+// (https://soqver.com/s/<slug>/own/odpovedi). Only answers the business approved exist there; an answer that was withdrawn
+// answers 404 and the Worker hands the address back to the website. Anything else under the path is the website's too.
+const ANSWER_REST = /^\/(?:[a-z0-9-]{1,120}(?:\.md)?\/?)?$/;
+const ANSWER_TYPES = /^text\/(html|markdown|plain)\b/i;
+const pages = new Map(); // per isolate: upstream address -> { body, type, at }
+
+async function fetchPage(fetcher, url) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), FETCH_TIMEOUT_MS);
+  try {
+    const r = await fetcher(url, { headers: { accept: 'text/html, text/markdown;q=0.9', 'user-agent': `so4ag-worker/${VERSION} (+https://soqver.com/developers)` }, redirect: 'follow', signal: ctl.signal });
+    if (!r.ok) return { status: r.status };
+    const type = r.headers.get('content-type') || '';
+    const text = await r.text();
+    if (!ANSWER_TYPES.test(type) || text.length > 2 * 1024 * 1024) return { status: 0 };
+    return { status: 200, text, type };
+  } catch { return { status: 0 }; } finally { clearTimeout(timer); }
+}
+
+/** The answer page for this address, or null when the website should answer it. */
+async function answers(request, url, cfg, d) {
+  if ((request.method !== 'GET' && request.method !== 'HEAD') || !/^https:\/\//i.test(cfg.answersUrl)) return null;
+  const rest = url.pathname.slice(cfg.answersPath.length);
+  if (rest === '') return new Response(null, { status: 301, headers: { location: `${cfg.answersPath}/${url.search}`, 'x-so4ag-worker': `${VERSION}; answers` } });
+  if (!ANSWER_REST.test(rest)) return null;
+  const item = rest.replace(/\/$/, '');
+  const up = `${cfg.answersUrl.replace(/\/+$/, '')}${item || '/'}?p=${encodeURIComponent(cfg.answersPath.slice(1))}&h=${encodeURIComponent(url.hostname.toLowerCase())}`;
+  const now = Date.now();
+  const send = (c, state, maxAge) => new Response(request.method === 'HEAD' ? null : c.body, { status: 200, headers: { 'content-type': c.type, 'cache-control': `public, max-age=${maxAge}`, 'x-content-type-options': 'nosniff', 'x-so4ag-worker': `${VERSION}; answers-${state}` } });
+  const copy = pages.get(up) || null;
+  const age = copy ? (now - copy.at) / 1000 : Infinity;
+  if (copy && age < cfg.refresh) return send(copy, 'cached', cfg.refresh);
+  const got = await fetchPage(d.fetch, up);
+  if (got.status === 200) {
+    const fresh = { body: got.text, type: got.type, at: now };
+    pages.set(up, fresh);
+    if (pages.size > 500) pages.delete(pages.keys().next().value);
+    return send(fresh, 'fresh', cfg.refresh);
+  }
+  const down = got.status === 0 || got.status === 429 || got.status >= 500;
+  if (copy && down && age < cfg.maxStale) return send(copy, 'stale', 60);
+  pages.delete(up);
+  return null;
+}
+
 /** The one event a request is worth counting for, or null. Only a name or a host, nothing about the visitor. */
 export function countEvent(request) {
   const ua = String(request.headers.get('user-agent') || '').toLowerCase();
@@ -178,7 +230,14 @@ export async function handle(request, env, ctx, deps = {}) {
   const host = bare(url.hostname);
   // Not ours: the website answers as before. A preview address has no website behind it, so it says so.
   const pass = () => (LOCAL.test(host) ? problem(404, 'not_found', 'This Worker serves /so4ag.json. On your own domain every other address is answered by your website.') : d.fetch(request));
-  if (!file) return pass();
+  if (!file) {
+    const acfg = settings(env);
+    if (acfg.answersUrl && (url.pathname === acfg.answersPath || url.pathname.startsWith(acfg.answersPath + '/'))) {
+      const page = await answers(request, url, acfg, d);
+      if (page) return page;
+    }
+    return pass();
+  }
   if (request.method !== 'GET' && request.method !== 'HEAD') return problem(405, 'method_not_allowed', 'Only GET and HEAD are served here.', { allow: 'GET, HEAD' });
 
   const cfg = settings(env);

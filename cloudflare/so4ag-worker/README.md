@@ -78,6 +78,8 @@ Set them in `wrangler.jsonc` under `vars`, or in the Cloudflare dashboard (Worke
 | `MAX_STALE_SECONDS` | `604800` | Remote mode: how long the last good copy is served while the source cannot be reached. `0` turns it off. |
 | `COUNT_URL` | empty | Optional counting (see below). The counting address from your counter, for example from Measurement connections in SOQVER. |
 | `COUNT_KEY` | empty | Optional counting. The key that goes with `COUNT_URL`. |
+| `ANSWERS_URL` | empty | Optional answers (see below). The https address of your approved answers, for example `https://soqver.com/s/YOUR-SOURCE/own/odpovedi`. |
+| `ANSWERS_PATH` | `odpovedi` | Optional answers. The path on your domain, without slashes. |
 
 ## Optional: count AI crawlers and visits from assistants
 
@@ -94,6 +96,25 @@ sends one small event for each request of a known AI crawler (`GPTBot`, `OAI-Sea
   `/so4ag.json` routes. Every other address is still answered by your website. On the Workers Free plan the daily
   request limit then applies to the whole website; for a busy site use a paid plan or keep counting off.
 - The user agent can be faked. The counts say what the requests claimed to be, not who really sent them.
+
+## Optional: your approved answers as pages of your own domain
+
+If you keep answers to frequent customer questions at SOQVER (written from your confirmed facts and approved by you), the
+Worker can serve them as pages of your own website: `https://example.com/odpovedi/` is the list and
+`https://example.com/odpovedi/<answer>` one answer (add `.md` for Markdown).
+
+1. Set `ANSWERS_URL` to the address shown on the page Answers of the SOQVER administration
+   (`https://soqver.com/s/YOUR-SOURCE/own/odpovedi`). Change `ANSWERS_PATH` if `/odpovedi` is taken on your website.
+2. Add two routes: `example.com/odpovedi` and `example.com/odpovedi/*` (a route for the whole domain covers them too).
+
+What happens then:
+
+- An answer appears on your domain when you approve it and disappears when you withdraw it or when a fact it uses
+  changes. Nobody copies anything; a change shows within `REFRESH_SECONDS`.
+- Every page names your domain as its canonical address and is yours to index. The copy at the source is marked `noindex`.
+- An address under the path that is not one of your answers is answered by your website, as before. So is every
+  request that is not GET or HEAD.
+- While the source cannot be reached, the last good copy of a page is served for up to `MAX_STALE_SECONDS`.
 
 ## What the Worker checks
 

@@ -218,3 +218,60 @@ test('counting: one event for a known AI crawler or a visit from an assistant, s
   w.fetch = async (input, init) => { if (init?.method === 'POST') throw new Error('counter down'); return inner(input, init); };
   assert.equal(await (await ask(w, 'https://example.com/', env, { headers: { 'user-agent': 'GPTBot' } })).text(), 'the website');   // a broken counter never breaks the website
 });
+
+test('answers: approved answers are pages of the business domain; an unknown address stays with the website', async () => {
+  const w = world(); const seen = [];
+  const base = w.fetch;
+  const store = { '/': '<html>list</html>', '/kolik-stoji-uklid': '<html>answer</html>', '/kolik-stoji-uklid.md': '# answer' };
+  w.fetch = async (input, init) => {
+    if (input instanceof Request) return base(input, init);
+    const u = new URL(String(input)); seen.push(u.pathname + u.search); w.upstream++;
+    if (w.down) throw new Error('connection refused');
+    const key = u.pathname.replace('/s/firma/own/odpovedi', '') || '/';
+    if (!(key in store)) return new Response('no', { status: 404 });
+    return new Response(store[key], { status: 200, headers: { 'content-type': key.endsWith('.md') ? 'text/markdown; charset=utf-8' : 'text/html; charset=utf-8', 'x-robots-tag': 'noindex' } });
+  };
+  const env = { ANSWERS_URL: 'https://soqver.com/s/firma/own/odpovedi', REFRESH_SECONDS: '60' };
+  let r = await ask(w, 'https://www.firma-odpovedi.cz/odpovedi/kolik-stoji-uklid', env);
+  assert.equal(r.status, 200); assert.equal(await r.text(), '<html>answer</html>'); assert.match(r.headers.get('content-type'), /text\/html/);
+  assert.match(r.headers.get('x-so4ag-worker'), /answers-fresh/); assert.equal(r.headers.get('x-robots-tag'), null, 'the page of the business is indexable');
+  assert.equal(seen[0], '/s/firma/own/odpovedi/kolik-stoji-uklid?p=odpovedi&h=www.firma-odpovedi.cz');
+  r = await ask(w, 'https://www.firma-odpovedi.cz/odpovedi/kolik-stoji-uklid', env);
+  assert.match(r.headers.get('x-so4ag-worker'), /answers-cached/); assert.equal(seen.length, 1);
+  assert.equal(await (await ask(w, 'https://www.firma-odpovedi.cz/odpovedi/', env)).text(), '<html>list</html>');
+  assert.match((await ask(w, 'https://www.firma-odpovedi.cz/odpovedi/kolik-stoji-uklid.md', env)).headers.get('content-type'), /markdown/);
+  r = await ask(w, 'https://www.firma-odpovedi.cz/odpovedi', env); assert.equal(r.status, 301); assert.equal(r.headers.get('location'), '/odpovedi/');
+  // an answer SOQVER does not have, a deeper address and another method belong to the website
+  const before = w.origin;
+  r = await ask(w, 'https://www.firma-odpovedi.cz/odpovedi/neco-jineho', env); assert.equal(r.headers.get('x-from'), 'origin');
+  r = await ask(w, 'https://www.firma-odpovedi.cz/odpovedi/a/b', env); assert.equal(r.headers.get('x-from'), 'origin');
+  r = await ask(w, 'https://www.firma-odpovedi.cz/odpovedi/kolik-stoji-uklid', env, { method: 'POST' }); assert.equal(r.headers.get('x-from'), 'origin');
+  assert.equal(w.origin, before + 3);
+  // without ANSWERS_URL the path is not touched at all
+  r = await ask(w, 'https://www.firma-odpovedi.cz/odpovedi/kolik-stoji-uklid', {}); assert.equal(r.headers.get('x-from'), 'origin');
+  // another path of the answers
+  r = await ask(w, 'https://firma-odpovedi.cz/faq/kolik-stoji-uklid', { ...env, ANSWERS_PATH: '/faq/' }); assert.equal(r.status, 200);
+  assert.match(seen[seen.length - 1], /p=faq&h=firma-odpovedi\.cz$/);
+});
+
+test('answers: a withdrawn answer disappears, an unreachable source keeps the last copy for a while', async () => {
+  const w = world(); let status = 200;
+  const base = w.fetch;
+  w.fetch = async (input, init) => {
+    if (input instanceof Request) return base(input, init);
+    if (w.down) throw new Error('connection refused');
+    return status === 200 ? new Response('<html>v1</html>', { status: 200, headers: { 'content-type': 'text/html' } }) : new Response('no', { status });
+  };
+  const env = { ANSWERS_URL: 'https://soqver.com/s/firma-2/own/odpovedi', REFRESH_SECONDS: '60', MAX_STALE_SECONDS: '3600' };
+  const url = 'https://firma-stale.cz/odpovedi/cena';
+  assert.equal((await ask(w, url, env)).status, 200);
+  const real = Date.now; Date.now = () => real() + 120e3;          // past the refresh time
+  try {
+    w.down = true;
+    let r = await ask(w, url, env); assert.equal(await r.text(), '<html>v1</html>'); assert.match(r.headers.get('x-so4ag-worker'), /answers-stale/);
+    w.down = false; status = 404;
+    r = await ask(w, url, env); assert.equal(r.headers.get('x-from'), 'origin', 'withdrawn: the website answers');
+    w.down = true;
+    r = await ask(w, url, env); assert.equal(r.headers.get('x-from'), 'origin', 'no copy is kept after a withdrawal');
+  } finally { Date.now = real; }
+});
